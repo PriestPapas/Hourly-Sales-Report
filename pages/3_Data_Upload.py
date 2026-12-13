@@ -44,14 +44,14 @@ with c2:
 
 st.markdown(
     """
-    <div class="hint">
+    <!--<div class="hint">
     <b>How it works</b><br>
     • Location is taken from the <b>sheet name</b> (e.g. sheet “Alausa” → location Alausa)<br>
     • <b>AdjQty</b> = Quantity, or Quantity/2 for Half Portion, Quantity×1.5 for Large Portion<br>
     • <b>Time</b> is looked up by matching Rcpt.&nbsp;No. (col A) to Receipt No. (col S) → Time (col U)<br>
     • <b>Adj_Hour</b> = hour + 12 if hour is before 7:00 AM<br>
     • Month / Day / Week Type / Year are calculated from the receipt date
-    </div>
+    </div>-->
     """,
     unsafe_allow_html=True,
 )
