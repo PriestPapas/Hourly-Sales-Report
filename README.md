@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # The Place — Multi-Location Sales Platform
 
 Quantity-based hourly reports and location comparison for **The Place** restaurants.
@@ -58,3 +59,6 @@ the_place_report_app/
 ├── data/                  → saved locations (auto-created)
 └── requirements.txt
 ```
+=======
+# Hourly-Sales-Report
+>>>>>>> 59b31329a49d36d9ab1b6d8cc1effe5e11b7750d
