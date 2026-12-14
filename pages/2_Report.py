@@ -1,68 +1,80 @@
 """Report — filter and download hourly product quantity tables."""
 
 from datetime import datetime
-from pathlib import Path
 
-import pandas as pd
 import streamlit as st
 
 from utils.data import MONTH_ORDER, combined_data, ensure_session_store
 from utils.report import create_excel_download, generate_report
+from utils.ui import hero, page_setup
 
-st.set_page_config(
-    page_title="Report | The Place",
-    page_icon="🍽️",
-    layout="wide",
-    initial_sidebar_state="expanded",
+page_setup("Report")
+hero(
+    "Hourly quantity report",
+    "Filter on this page · download Excel · values are AdjQty (quantity sold)",
 )
-
-logo = Path(__file__).resolve().parent.parent / "assets" / "logo.jpg"
-if logo.exists():
-    st.sidebar.image(str(logo), width=140)
-
-st.title("Hourly quantity report")
-st.caption("Filter by location, month, and day. Values are **AdjQty (quantity sold)**.")
 
 ensure_session_store()
 df = combined_data()
 
 if df.empty:
-    st.info("No data yet. Upload locations on the **Data Upload** page first.")
+    st.markdown(
+        '<div class="tp-card gold">'
+        "<h3>No data yet</h3>"
+        "<p>Upload locations on the <b>Data Upload</b> page first, then return here.</p>"
+        "</div>",
+        unsafe_allow_html=True,
+    )
     st.stop()
 
-# ---- Filters ----
-st.sidebar.header("Filters")
+# ---- Filters on main page ----
+st.markdown('<div class="tp-card"><h3>Filters</h3>', unsafe_allow_html=True)
 
 all_locations = sorted(df["Location"].dropna().unique().tolist())
-selected_locations = st.sidebar.multiselect(
-    "Location(s)",
-    options=all_locations,
-    default=all_locations,
-)
-
 all_months = sorted(
     df["Month"].dropna().unique().tolist(),
     key=lambda m: MONTH_ORDER.index(m) if m in MONTH_ORDER else 99,
 )
-selected_months = st.sidebar.multiselect(
-    "Month(s)",
-    options=["All"] + all_months,
-    default=["All"],
-    help="Pick All, or one/more months (summed together).",
-)
 
-day_mode = st.sidebar.radio(
-    "Day filter",
-    options=["All days", "Weekdays only", "Weekends only", "Specific day(s)"],
-    index=0,
-)
-selected_days = None
-if day_mode == "Specific day(s)":
-    selected_days = st.sidebar.multiselect(
-        "Select day(s)",
-        options=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-        default=["Wed"],
+r1c1, r1c2 = st.columns(2)
+with r1c1:
+    selected_locations = st.multiselect(
+        "Location(s)",
+        options=all_locations,
+        default=all_locations,
+        help="Select one or more locations.",
     )
+with r1c2:
+    selected_months = st.multiselect(
+        "Month(s)",
+        options=["All"] + all_months,
+        default=["All"],
+        help="Pick All, or one/more months (summed together).",
+    )
+
+r2c1, r2c2, r2c3 = st.columns([1.2, 1.2, 0.8])
+with r2c1:
+    day_mode = st.radio(
+        "Day filter",
+        options=["All days", "Weekdays only", "Weekends only", "Specific day(s)"],
+        index=0,
+        horizontal=True,
+    )
+with r2c2:
+    selected_days = None
+    if day_mode == "Specific day(s)":
+        selected_days = st.multiselect(
+            "Select day(s)",
+            options=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+            default=["Wed"],
+        )
+    else:
+        st.caption("Specific days unlock when that option is selected.")
+with r2c3:
+    st.write("")
+    gen = st.button("Generate report", type="primary", width="stretch")
+
+st.markdown("</div>", unsafe_allow_html=True)
 
 if day_mode == "All days":
     day_filter = "All days"
@@ -72,8 +84,6 @@ elif day_mode == "Weekends only":
     day_filter = "Weekend"
 else:
     day_filter = "Specific"
-
-gen = st.sidebar.button("Generate report", type="primary", width="stretch")
 
 if gen or "report_pivot" in st.session_state:
     if gen:
@@ -103,7 +113,7 @@ if gen or "report_pivot" in st.session_state:
     if pivot is None or pivot.empty:
         st.warning("No rows matched those filters.")
     else:
-        st.subheader("Preview")
+        st.markdown('<div class="tp-card gold"><h3>Preview</h3>', unsafe_allow_html=True)
         st.caption(str(filter_info))
 
         display = pivot.copy()
@@ -113,15 +123,20 @@ if gen or "report_pivot" in st.session_state:
         st.dataframe(display.style.format("{:,.1f}"), width="stretch", height=480)
 
         buf = create_excel_download(pivot, filter_info)
-        st.download_button(
-            "Download Excel report",
-            data=buf,
-            file_name=f"The_Place_Report_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            type="primary",
-        )
-        st.success(
-            f"{len(pivot) - 1} products + TOTAL · {n_rows:,} transactions"
-        )
+        d1, d2 = st.columns([1, 2])
+        with d1:
+            st.download_button(
+                "Download Excel report",
+                data=buf,
+                file_name=f"The_Place_Report_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                type="primary",
+                width="stretch",
+            )
+        with d2:
+            st.success(
+                f"{len(pivot) - 1} products + TOTAL · {n_rows:,} transactions"
+            )
+        st.markdown("</div>", unsafe_allow_html=True)
 else:
-    st.info("Set filters in the sidebar, then click **Generate report**.")
+    st.info("Adjust filters above, then click **Generate report**.")

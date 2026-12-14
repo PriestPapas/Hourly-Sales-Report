@@ -7,20 +7,13 @@ from pathlib import Path
 
 import streamlit as st
 
+LOGO = Path(__file__).parent / "assets" / "logo.jpg"
+
 st.set_page_config(
     page_title="The Place | Sales Platform",
-    page_icon="🍽️",
+    page_icon=str(LOGO) if LOGO.exists() else "🍽️",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-# Brand header in sidebar
-logo = Path(__file__).parent / "assets" / "logo.jpg"
-if logo.exists():
-    st.sidebar.image(str(logo), width=160)
-
-st.sidebar.markdown("### The Place")
-st.sidebar.caption("Quantity-based hourly sales")
-
-# Jump to Dashboard
 st.switch_page("pages/1_Dashboard.py")
