@@ -20,8 +20,8 @@ if df.empty:
     st.markdown(
         '<div class="tp-card gold">'
         "<h3>Get started</h3>"
-        "<p>No location data loaded yet. Open <b>Data Upload</b> in the sidebar, "
-        "upload a raw Excel file (location is taken from the sheet name), and save it.</p>"
+        "<p>No location data loaded yet. Pre-loaded data should appear automatically. "
+        "If empty, open <b>Data Upload</b> and upload a raw Excel (location from sheet name).</p>"
         "</div>",
         unsafe_allow_html=True,
     )
