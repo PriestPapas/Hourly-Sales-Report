@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from io import BytesIO
 from pathlib import Path
 
@@ -12,12 +11,6 @@ import streamlit as st
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
-
-NEEDED_HINTS = {
-    "items", "quantity", "unit", "adjqty", "time", "adj_hour",
-    "adj date", "week type", "month", "day", "year", "location",
-    "rcpt. date", "rcpt. no.",
-}
 
 MONTH_ORDER = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -46,147 +39,165 @@ def clean_item_name(name):
     return s
 
 
-def adjust_hour(value):
-    """12:00 AM – 6:59 AM → +12 hours."""
+def compute_adj_qty(qty, unit):
+    """Excel: IFERROR(IFS(half Portion -> /2, Large Portion -> *1.5), qty)."""
+    try:
+        qty = float(qty)
+    except (TypeError, ValueError):
+        return 0.0
+    unit = str(unit or "").strip().lower()
+    if "half" in unit and "portion" in unit:
+        return qty / 2.0
+    if "large" in unit and "portion" in unit:
+        return qty * 1.5
+    if unit == "half portion" or unit.startswith("half "):
+        return qty / 2.0
+    if unit == "large portion" or unit.startswith("large "):
+        return qty * 1.5
+    return qty
+
+
+def parse_hour_from_time(value):
     if value is None or (isinstance(value, float) and np.isnan(value)):
         return np.nan
-    try:
-        if isinstance(value, str) and ":" in value:
-            h = int(value.strip().split(":")[0])
-        else:
-            h = int(float(value))
-    except (TypeError, ValueError):
+    if isinstance(value, pd.Timestamp):
+        return int(value.hour)
+    if hasattr(value, "hour") and not isinstance(value, (int, float)):
+        try:
+            return int(value.hour)
+        except Exception:
+            pass
+    s = str(value).strip()
+    if not s or s.lower() in ("nan", "nat", "none"):
         return np.nan
-    if 0 <= h <= 6:
+    if ":" in s:
+        try:
+            return int(s.split(":")[0])
+        except ValueError:
+            return np.nan
+    try:
+        f = float(s)
+        if 0 <= f < 1:
+            return int(f * 24) % 24
+        if 0 <= f <= 23:
+            return int(f)
+    except ValueError:
+        pass
+    try:
+        ts = pd.to_datetime(s, errors="coerce")
+        if pd.notna(ts):
+            return int(ts.hour)
+    except Exception:
+        pass
+    return np.nan
+
+
+def adjust_hour(value):
+    """Adj_Hour = HOUR(time) + IF(HOUR(time)<7, 12, 0)."""
+    h = parse_hour_from_time(value)
+    if h is None or (isinstance(h, float) and np.isnan(h)):
+        return np.nan
+    h = int(h)
+    if h < 7:
         h += 12
     if h < 7 or h > 23:
         return np.nan
     return float(h)
 
 
-def compute_adj_qty(qty, unit):
-    try:
-        qty = float(qty)
-    except (TypeError, ValueError):
-        return 0.0
-    unit = str(unit or "").strip().lower()
-    if "half" in unit:
-        return qty / 2.0
-    if "large" in unit:
-        return qty * 1.5
-    return qty
+def parse_date_series(series: pd.Series) -> pd.Series:
+    if pd.api.types.is_datetime64_any_dtype(series):
+        return pd.to_datetime(series, errors="coerce")
+    parsed = pd.to_datetime(series, errors="coerce", dayfirst=True)
+    if parsed.isna().mean() > 0.5:
+        parsed2 = pd.to_datetime(series, errors="coerce", dayfirst=False)
+        if parsed2.notna().sum() > parsed.notna().sum():
+            parsed = parsed2
+    return parsed
 
 
-def normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
-    col_map = {}
-    seen_time = False
-    for c in df.columns:
+def derive_calendar(dates: pd.Series) -> pd.DataFrame:
+    out = pd.DataFrame(index=dates.index)
+    out["Year"] = dates.dt.year
+    out["Month"] = dates.dt.strftime("%b").replace({"Sep": "Sept"})
+    out["Day"] = dates.dt.strftime("%a")
+    out["Week Type"] = np.where(dates.dt.dayofweek >= 5, "Weekend", "Weekday")
+    return out
+
+
+def vlookup_time(primary: pd.DataFrame, raw: pd.DataFrame) -> pd.Series:
+    """VLOOKUP(A, S:W, 3, 0) — Time from column U."""
+    if "Receipt No." in raw.columns and "Time" in raw.columns:
+        lookup = raw[["Receipt No.", "Time"]].copy()
+    elif raw.shape[1] > 20:
+        lookup = raw.iloc[:, [18, 20]].copy()
+        lookup.columns = ["Receipt No.", "Time"]
+    else:
+        return pd.Series(np.nan, index=primary.index)
+
+    lookup["Receipt No."] = pd.to_numeric(lookup["Receipt No."], errors="coerce")
+    lookup = lookup.dropna(subset=["Receipt No."])
+    lookup = lookup.drop_duplicates(subset=["Receipt No."], keep="first")
+
+    keys = pd.to_numeric(primary["Rcpt. No."], errors="coerce")
+    return keys.map(lookup.set_index("Receipt No.")["Time"])
+
+
+def prepare_from_raw(raw: pd.DataFrame, location_name: str) -> pd.DataFrame:
+    colmap = {}
+    for c in raw.columns:
         cl = str(c).strip().lower()
-        if cl in ("rcpt. date", "rcpt date"):
-            col_map[c] = "Rcpt. Date"
+        if cl in ("rcpt. no.", "rcpt no", "rcpt.no."):
+            colmap[c] = "Rcpt. No."
+        elif cl in ("rcpt. date", "rcpt date"):
+            colmap[c] = "Rcpt. Date"
         elif cl == "items":
-            col_map[c] = "Items"
+            colmap[c] = "Items"
+        elif cl == "rate":
+            colmap[c] = "Rate"
         elif cl == "quantity":
-            col_map[c] = "Quantity"
+            colmap[c] = "Quantity"
         elif cl == "unit":
-            col_map[c] = "Unit"
-        elif cl == "adjqty":
-            col_map[c] = "AdjQty"
-        elif cl == "time" and not seen_time:
-            col_map[c] = "Time"
-            seen_time = True
-        elif cl == "adj_hour":
-            col_map[c] = "Adj_Hour"
-        elif cl == "adj date":
-            col_map[c] = "Adj Date"
-        elif cl == "week type":
-            col_map[c] = "Week Type"
-        elif cl == "month":
-            col_map[c] = "Month"
-        elif cl == "day":
-            col_map[c] = "Day"
-        elif cl == "year":
-            col_map[c] = "Year"
-        elif cl in ("location", "location name", "loc"):
-            col_map[c] = "Location"
-    df = df.rename(columns=col_map)
-    df = df.loc[:, ~df.columns.astype(str).str.startswith("Unnamed")]
-    return df
+            colmap[c] = "Unit"
+        elif cl in ("net. amt.", "net amt", "net amount"):
+            colmap[c] = "Net. Amt."
 
+    df = raw.rename(columns=colmap)
 
-def prepare_dataframe(df: pd.DataFrame, location_name: str) -> pd.DataFrame:
-    df = normalize_columns(df)
+    if "Items" not in df.columns and raw.shape[1] >= 6:
+        df = raw.iloc[:, :7].copy()
+        df.columns = [
+            "Rcpt. No.", "Rcpt. Date", "Items", "Rate",
+            "Quantity", "Unit", "Net. Amt.",
+        ][: df.shape[1]]
 
     if "Items" in df.columns:
-        df["Items"] = df["Items"].map(clean_item_name)
+        df = df[df["Items"].astype(str).str.strip().str.lower() != "items"]
 
-    if "AdjQty" not in df.columns or df["AdjQty"].isna().all():
-        if "Quantity" in df.columns:
-            units = df["Unit"] if "Unit" in df.columns else pd.Series([""] * len(df))
-            df["AdjQty"] = [
-                compute_adj_qty(q, u) for q, u in zip(df["Quantity"], units)
-            ]
-        else:
-            df["AdjQty"] = 0.0
-    else:
-        df["AdjQty"] = pd.to_numeric(df["AdjQty"], errors="coerce").fillna(0.0)
+    df["Time"] = vlookup_time(df, raw)
+    df["AdjQty"] = [compute_adj_qty(q, u) for q, u in zip(df["Quantity"], df["Unit"])]
+    df["Adj_Hour"] = df["Time"].map(adjust_hour)
 
-    if "Time" in df.columns:
-        df["Adj_Hour"] = df["Time"].map(adjust_hour)
-    elif "Adj_Hour" in df.columns:
-        df["Adj_Hour"] = pd.to_numeric(df["Adj_Hour"], errors="coerce").map(adjust_hour)
-    else:
-        df["Adj_Hour"] = np.nan
+    dates = parse_date_series(df["Rcpt. Date"])
+    if "Date" in raw.columns:
+        dates = dates.fillna(parse_date_series(raw["Date"]))
+    df["Adj Date"] = dates
 
-    date_col = None
-    if "Adj Date" in df.columns and df["Adj Date"].notna().any():
-        date_col = "Adj Date"
-    elif "Rcpt. Date" in df.columns:
-        date_col = "Rcpt. Date"
+    cal = derive_calendar(dates)
+    df["Month"] = cal["Month"]
+    df["Day"] = cal["Day"]
+    df["Week Type"] = cal["Week Type"]
+    df["Year"] = cal["Year"]
 
-    if date_col:
-        dates = pd.to_datetime(df[date_col], errors="coerce")
-        if "Month" not in df.columns or df["Month"].isna().all():
-            df["Month"] = dates.dt.strftime("%b").replace({"Sep": "Sept"})
-        if "Day" not in df.columns or df["Day"].isna().all():
-            df["Day"] = dates.dt.strftime("%a")
-        if "Week Type" not in df.columns or df["Week Type"].isna().all():
-            df["Week Type"] = np.where(dates.dt.dayofweek >= 5, "Weekend", "Weekday")
-        if "Year" not in df.columns or df["Year"].isna().all():
-            df["Year"] = dates.dt.year
-
-    # Always stamp the chosen location name (upload flow)
+    df["Items"] = df["Items"].map(clean_item_name)
     df["Location"] = str(location_name).strip() or "Unknown"
 
-    if "Week Type" in df.columns:
-        df["Week Type"] = df["Week Type"].astype(str).str.strip().str.title()
-    if "Day" in df.columns:
-        day_map = {
-            "Monday": "Mon", "Tuesday": "Tue", "Wednesday": "Wed",
-            "Thursday": "Thu", "Friday": "Fri", "Saturday": "Sat", "Sunday": "Sun",
-            "Mon": "Mon", "Tue": "Tue", "Wed": "Wed", "Thu": "Thu",
-            "Fri": "Fri", "Sat": "Sat", "Sun": "Sun",
-        }
-        df["Day"] = (
-            df["Day"].astype(str).str.strip()
-            .map(lambda x: day_map.get(x, x[:3].title() if len(x) >= 3 else x))
-        )
-    if "Month" in df.columns:
-        month_map = {
-            "January": "Jan", "February": "Feb", "March": "Mar", "April": "Apr",
-            "May": "May", "June": "Jun", "July": "Jul", "August": "Aug",
-            "September": "Sept", "Sep": "Sept", "Sept": "Sept",
-            "October": "Oct", "November": "Nov", "December": "Dec",
-        }
-        df["Month"] = df["Month"].astype(str).str.strip().replace(month_map)
-
     keep = [
-        c for c in [
-            "Location", "Items", "AdjQty", "Adj_Hour",
-            "Month", "Day", "Week Type", "Year",
-        ]
-        if c in df.columns
+        "Location", "Items", "AdjQty", "Adj_Hour",
+        "Month", "Day", "Week Type", "Year", "Adj Date", "Time",
+        "Quantity", "Unit", "Rcpt. No.",
     ]
+    keep = [c for c in keep if c in df.columns]
     out = df[keep].copy()
     out = out.dropna(subset=["Items", "Adj_Hour"])
     out = out[out["Adj_Hour"].between(7, 23)]
@@ -196,8 +207,8 @@ def prepare_dataframe(df: pd.DataFrame, location_name: str) -> pd.DataFrame:
 
 
 @st.cache_data(show_spinner="Reading Excel…", max_entries=4)
-def load_raw_excel(file_bytes: bytes, location_name: str) -> tuple[pd.DataFrame, str]:
-    """Parse workbook bytes into a cleaned frame for one location."""
+def load_raw_excel(file_bytes: bytes, location_name: str | None = None):
+    """Returns (cleaned_df, sheet_name, location_used). Location defaults to sheet name."""
     try:
         xl = pd.ExcelFile(BytesIO(file_bytes), engine="openpyxl")
         sheets = xl.sheet_names
@@ -206,18 +217,16 @@ def load_raw_excel(file_bytes: bytes, location_name: str) -> tuple[pd.DataFrame,
             try:
                 head = pd.read_excel(xl, sheet_name=s, nrows=3)
                 cols = {str(c).strip().lower() for c in head.columns}
-                if cols & NEEDED_HINTS:
+                if "items" in cols or "quantity" in cols or "rcpt. no." in cols:
                     best = s
                     break
             except Exception:
                 continue
 
-        head = pd.read_excel(xl, sheet_name=best, nrows=1)
-        # Keep A–P so column P can carry Location if present
-        usecols = list(range(min(16, head.shape[1]))) if head.shape[1] else None
-        df = pd.read_excel(xl, sheet_name=best, engine="openpyxl", usecols=usecols)
-        cleaned = prepare_dataframe(df, location_name=location_name)
-        return cleaned, best
+        raw = pd.read_excel(xl, sheet_name=best, engine="openpyxl")
+        loc = (location_name or "").strip() or str(best).strip()
+        cleaned = prepare_from_raw(raw, location_name=loc)
+        return cleaned, best, loc
     except MemoryError as e:
         raise MemoryError(
             "File is too large for available memory. "
@@ -230,40 +239,10 @@ def _safe_name(location: str) -> str:
 
 
 def save_location(df: pd.DataFrame, location: str) -> Path:
-    """Persist a location parquet locally (works on local runs; ephemeral on Cloud)."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     path = DATA_DIR / f"{_safe_name(location)}.parquet"
     df.to_parquet(path, index=False)
     return path
-
-
-def list_saved_locations() -> list[str]:
-    if not DATA_DIR.exists():
-        return []
-    names = []
-    for p in DATA_DIR.glob("*.parquet"):
-        try:
-            meta = pd.read_parquet(p, columns=["Location"])
-            loc = str(meta["Location"].iloc[0]) if len(meta) else p.stem
-            names.append(loc)
-        except Exception:
-            names.append(p.stem)
-    return sorted(set(names))
-
-
-def load_saved_location(location: str) -> pd.DataFrame | None:
-    path = DATA_DIR / f"{_safe_name(location)}.parquet"
-    if not path.exists():
-        # try match by stem scan
-        for p in DATA_DIR.glob("*.parquet"):
-            try:
-                df = pd.read_parquet(p)
-                if str(df["Location"].iloc[0]) == location:
-                    return df
-            except Exception:
-                continue
-        return None
-    return pd.read_parquet(path)
 
 
 def load_all_saved() -> pd.DataFrame:
@@ -280,7 +259,7 @@ def load_all_saved() -> pd.DataFrame:
 
 def ensure_session_store():
     if "locations_data" not in st.session_state:
-        st.session_state["locations_data"] = {}  # name -> DataFrame
+        st.session_state["locations_data"] = {}
 
 
 def store_in_session(location: str, df: pd.DataFrame):
@@ -293,13 +272,11 @@ def session_locations() -> list[str]:
     return sorted(st.session_state["locations_data"].keys())
 
 
-def combined_data(prefer_session: bool = True) -> pd.DataFrame:
-    """Merge session-loaded locations and any parquet files on disk."""
+def combined_data() -> pd.DataFrame:
     ensure_session_store()
     frames = list(st.session_state["locations_data"].values())
     disk = load_all_saved()
     if not disk.empty:
-        # Prefer session copy when both exist for the same location
         session_names = set(st.session_state["locations_data"].keys())
         disk = disk[~disk["Location"].isin(session_names)]
         if not disk.empty:
