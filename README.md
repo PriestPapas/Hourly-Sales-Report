@@ -1,27 +1,24 @@
-<<<<<<< HEAD
 # The Place — Multi-Location Sales Platform
 
 Quantity-based hourly reports and location comparison for **The Place** restaurants.
 
-## Pages (sidebar order)
+## Pages (sidebar)
 
 | Page | Purpose |
 |------|---------|
 | **Dashboard** | Compare quantity sold across locations, hourly patterns, top products |
-| **Report** | Filter by location / month / day → hourly product quantity table → download Excel |
-| **Data Upload** | Upload raw Excel, clean names & times, save by location, download cleaned data |
+| **Report** | Filter by location / month / day → hourly product quantity table → Excel |
+| **Data Upload** | Upload raw Excel per location, clean names & times, save, download cleaned data |
 
 ## Key points
 
-- Reports show **quantity sold** (AdjQty), not amount
-- Supports 30+ locations (each saved separately)
+- Reports use **quantity sold (AdjQty)**, not amount
+- Supports many locations (upload one file per location)
 - Time rule: 12:00 AM – 6:59 AM → +12 hours
 - Product names cleaned (spacing + casing)
-- Downloads available on both Data Upload and Report pages
+- Downloads on Data Upload and Report pages
 
-## Run (Windows / VS Code)
-
-Open the folder that contains `app.py` and `requirements.txt`:
+## Run locally (Windows / VS Code)
 
 ```powershell
 py -m venv venv
@@ -37,28 +34,32 @@ Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
 .\venv\Scripts\Activate.ps1
 ```
 
-Use the **sidebar** to switch pages. The app opens on **Dashboard**.
+## Streamlit Cloud
+
+1. Push this folder to GitHub (main file: **app.py**).
+2. Deploy at [share.streamlit.io](https://share.streamlit.io).
+3. Large files (~50 MB) may disconnect on free Cloud — upload one location or a smaller range if that happens.
 
 ## Workflow
 
-1. **Data Upload** — upload Abeokuta / Ikeja / VI… one by one, name each location, save  
-2. **Report** — pick location(s), months, day filter → download quantity report  
-3. **Dashboard** — compare all locations side by side  
+1. **Data Upload** — Abeokuta / Ikeja / VI… one by one → name → Process & save  
+2. **Report** — locations, months, day filter → download quantity report  
+3. **Dashboard** — compare locations  
 
 ## Structure
 
 ```
 the_place_report_app/
-├── app.py                 → opens Dashboard
+├── app.py
 ├── pages/
 │   ├── 1_Dashboard.py
 │   ├── 2_Report.py
 │   └── 3_Data_Upload.py
 ├── utils/
+│   ├── data.py
+│   └── report.py
 ├── assets/logo.jpg
-├── data/                  → saved locations (auto-created)
+├── data/                  (saved locations — local runs)
+├── .streamlit/config.toml
 └── requirements.txt
 ```
-=======
-# Hourly-Sales-Report
->>>>>>> 59b31329a49d36d9ab1b6d8cc1effe5e11b7750d
